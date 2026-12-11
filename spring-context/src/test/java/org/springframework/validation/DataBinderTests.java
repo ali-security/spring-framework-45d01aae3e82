@@ -738,6 +738,81 @@ class DataBinderTests {
 		assertThat(binder.getBindingResult().getSuppressedFields()).containsExactly("age");
 	}
 
+	@Test  // CVE-2025-22233
+	void bindingWithMixedCaseDisallowedFieldsIsCaseInsensitive() throws BindException {
+		TestBean rod = new TestBean();
+		DataBinder binder = new DataBinder(rod);
+		binder.setDisallowedFields("aGe", "*OUChy", "SPOUSE.*");
+		MutablePropertyValues pvs = new MutablePropertyValues();
+		pvs.add("name", "Rod");
+		pvs.add("AGE", "32");
+		pvs.add("touchy", "Rod");
+		pvs.add("spouse.name", "Kerry");
+
+		binder.bind(pvs);
+		binder.close();
+
+		assertThat(rod.getName()).as("changed name correctly").isEqualTo("Rod");
+		assertThat(rod.getAge()).as("did not change age").isZero();
+		assertThat(rod.getTouchy()).as("did not change touchy").isNull();
+		assertThat(rod.getSpouse()).as("did not create spouse").isNull();
+		assertThat(binder.getBindingResult().getSuppressedFields())
+				.containsExactlyInAnyOrder("AGE", "touchy", "spouse.name");
+	}
+
+	@Test  // CVE-2025-22233
+	void isAllowedMatchesDisallowedPatternsIgnoringCase() {
+		DataBinder binder = new DataBinder(new TestBean());
+		binder.setDisallowedFields("age", "*Colour", "some*Map[*]", "SPOUSE.*");
+
+		// direct equality
+		assertThat(binder.isAllowed("age")).isFalse();
+		assertThat(binder.isAllowed("AGE")).isFalse();
+		assertThat(binder.isAllowed("Age")).isFalse();
+		// "*xxx"
+		assertThat(binder.isAllowed("favouriteColour")).isFalse();
+		assertThat(binder.isAllowed("FAVOURITECOLOUR")).isFalse();
+		// "xxx*yyy*"
+		assertThat(binder.isAllowed("someMap[key]")).isFalse();
+		assertThat(binder.isAllowed("SOMEMAP[KEY]")).isFalse();
+		// "xxx*"
+		assertThat(binder.isAllowed("spouse.name")).isFalse();
+		assertThat(binder.isAllowed("Spouse.Name")).isFalse();
+		// not matching
+		assertThat(binder.isAllowed("name")).isTrue();
+		assertThat(binder.isAllowed("ages")).isTrue();
+		assertThat(binder.isAllowed("touchy")).isTrue();
+	}
+
+	@Test  // CVE-2025-22233
+	void setDisallowedFieldsStoresCanonicalPatternsWithoutLowercasing() {
+		DataBinder binder = new DataBinder(new TestBean());
+		binder.setDisallowedFields("Age", "SomeMap['KEY3']", "SPOUSE.*");
+
+		assertThat(binder.getDisallowedFields()).containsExactly("Age", "SomeMap[KEY3]", "SPOUSE.*");
+	}
+
+	@Test  // CVE-2025-22233
+	void disallowedFieldMatchingIsLocaleIndependent() {
+		Locale original = Locale.getDefault();
+		try {
+			Locale.setDefault(new Locale("tr"));
+			DataBinder binder = new DataBinder(new TestBean());
+			binder.setDisallowedFields("jedi", "someIntArray", "SPOUSE.*");
+
+			assertThat(binder.isAllowed("JEDI")).isFalse();
+			assertThat(binder.isAllowed("Jedi")).isFalse();
+			assertThat(binder.isAllowed("SOMEINTARRAY")).isFalse();
+			assertThat(binder.isAllowed("spouse.name")).isFalse();
+			// U+0130 lowercases to two chars, so it bypassed lowercase-based matching
+			assertThat(binder.isAllowed("someİntArray")).isFalse();
+			assertThat(binder.isAllowed("SOMEİNTARRAY")).isFalse();
+		}
+		finally {
+			Locale.setDefault(original);
+		}
+	}
+
 	@Test
 	void bindingWithAllowedFieldsUsingAsterisks() throws BindException {
 		TestBean rod = new TestBean();
@@ -785,6 +860,79 @@ class DataBinderTests {
 		Map<String, String> someMap = (Map<String, String>) rod.getSomeMap();
 		assertThat(someMap).containsOnly(entry("key1", "value1"), entry("key2", "value2"));
 		assertThat(binder.getBindingResult().getSuppressedFields()).containsExactly("someMap[key3]", "someMap[key4]");
+	}
+
+	@Test
+	void bindingWithDisallowedFieldsInTurkishDefaultLocale() {
+		Locale defaultLocale = Locale.getDefault();
+		Locale.setDefault(new Locale("tr", "TR"));
+		try {
+			Book book = new Book();
+			DataBinder binder = new DataBinder(book);
+			binder.setDisallowedFields("isbn");
+			assertThat(binder.getDisallowedFields()).containsExactly("isbn");
+
+			MutablePropertyValues pvs = new MutablePropertyValues();
+			pvs.add("title", "my book");
+			pvs.add("ISBN", "1234");
+			binder.bind(pvs);
+
+			assertThat(book.getTitle()).isEqualTo("my book");
+			assertThat(book.getISBN()).as("did not change ISBN").isNull();
+			assertThat(binder.getBindingResult().getSuppressedFields()).containsExactly("ISBN");
+		}
+		finally {
+			Locale.setDefault(defaultLocale);
+		}
+	}
+
+	@Test
+	void bindingWithUppercaseDisallowedFieldsInTurkishDefaultLocale() {
+		Locale defaultLocale = Locale.getDefault();
+		Locale.setDefault(new Locale("tr", "TR"));
+		try {
+			Book book = new Book();
+			DataBinder binder = new DataBinder(book);
+			binder.setDisallowedFields("ISBN");
+			assertThat(binder.getDisallowedFields()).containsExactly("ISBN");
+
+			MutablePropertyValues pvs = new MutablePropertyValues();
+			pvs.add("title", "my book");
+			pvs.add("iSBN", "1234");
+			binder.bind(pvs);
+
+			assertThat(book.getTitle()).isEqualTo("my book");
+			assertThat(book.getISBN()).as("did not change ISBN").isNull();
+			assertThat(binder.getBindingResult().getSuppressedFields()).containsExactly("iSBN");
+		}
+		finally {
+			Locale.setDefault(defaultLocale);
+		}
+	}
+
+	@Test
+	void bindingWithDisallowedMapFieldsInTurkishDefaultLocale() {
+		Locale defaultLocale = Locale.getDefault();
+		Locale.setDefault(new Locale("tr", "TR"));
+		try {
+			TestBean rod = new TestBean();
+			DataBinder binder = new DataBinder(rod);
+			binder.setDisallowedFields("someMap['KEYID']");
+
+			MutablePropertyValues pvs = new MutablePropertyValues();
+			pvs.add("someMap[key1]", "value1");
+			pvs.add("someMap['keyid']", "value2");
+
+			binder.bind(pvs);
+
+			@SuppressWarnings("unchecked")
+			Map<String, String> someMap = (Map<String, String>) rod.getSomeMap();
+			assertThat(someMap).containsOnly(entry("key1", "value1"));
+			assertThat(binder.getBindingResult().getSuppressedFields()).containsExactly("someMap[keyid]");
+		}
+		finally {
+			Locale.setDefault(defaultLocale);
+		}
 	}
 
 	/**
